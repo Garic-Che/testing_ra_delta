@@ -1,0 +1,39 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title Архитектура системы международной доставки посылок
+
+Person(user, "Пользователь")
+
+System_Boundary(delivery_system, "Система международной доставки") {
+    Container(nginx, "Nginx", "Веб-сервер", "Reverse proxy, rate limiting")
+    
+    Container(api_service, "International Delivery Service", "FastAPI", "REST API для управления посылками")
+    
+    Container(registration_worker, "Registration Worker", "Python", "Асинхронный воркер для регистрации посылок")
+    
+    ContainerDb(mysql_db, "MySQL Database", "MySQL 8.0", "База данных для хранения посылок и типов")
+    
+    ContainerDb(cache_redis, "Cache Redis", "Redis 7.4", "Кэширование данных посылок")
+    
+    ContainerDb(limiter_redis, "Limiter Redis", "Redis 7.4", "Rate limiting")
+    
+    Container(rabbitmq, "RabbitMQ", "RabbitMQ 3.12", "Брокер сообщений для асинхронной обработки")
+}
+
+System_Ext(external_api, "CBR API", "Внешний API для получения курса валют")
+
+Rel(user, nginx, "HTTPS / HTTP", "Запросы к API")
+Rel(nginx, api_service, "HTTP", "Проксирование запросов")
+
+Rel(api_service, mysql_db, "SQL", "CRUD операции с посылками")
+Rel(api_service, cache_redis, "Redis Protocol", "Кэширование данных")
+Rel(api_service, limiter_redis, "Redis Protocol", "Rate limiting")
+Rel(api_service, rabbitmq, "AMQP", "Отправка сообщений о регистрации")
+
+Rel(registration_worker, rabbitmq, "AMQP", "Получение сообщений из очереди")
+Rel(registration_worker, mysql_db, "SQL", "Сохранение посылок с рассчитанной стоимостью доставки")
+Rel(registration_worker, cache_redis, "Redis Protocol", "Кэширование курса валют")
+Rel(registration_worker, external_api, "HTTPS", "Получение курса доллара")
+
+@enduml

@@ -1,0 +1,111 @@
+services:
+  international-delivery-service:
+    build: ../../.
+    container_name: international-delivery-service
+    ports:
+      - "${DELIVERY_SERVICE_PORT}:${DELIVERY_SERVICE_PORT}"
+    expose:
+      - "${DELIVERY_SERVICE_PORT}"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://${DELIVERY_SERVICE_HOST}:${DELIVERY_SERVICE_PORT}/api/v1/delivery/openapi" ]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    env_file:
+      - .env
+    depends_on:
+      cache-db:
+        condition: service_healthy
+      limiter-db:
+        condition: service_healthy
+      registration-broker:
+        condition: service_healthy
+      international-delivery-db:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "{{.Name}}"  # Добавляем имя контейнера в теги
+
+  international-delivery-db:
+    image: mysql:8.0.33
+    container_name: international-delivery-db
+    restart: on-failure
+    volumes:
+      - international_delivery_db:/var/lib/mysql/
+      - ../../../international_delivery_database.ddl:/docker-entrypoint-initdb.d/init.sql
+    env_file:
+      - .env
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DB}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "${MYSQL_PORT}:3306"
+    command: --port=3306
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 50
+
+  cache-db:
+    image: redis:7.4.2
+    container_name: cache-db
+    restart: on-failure
+    ports:
+      - "${REDIS_PORT}:${REDIS_PORT}"
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  limiter-db:
+    image: redis:7.4.2
+    container_name: limiter-db
+    ports:
+      - "${LIMITER_REDIS_PORT}:${REDIS_PORT}"
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  registration-broker:
+    image: rabbitmq:3.12.1-management
+    container_name: registration-broker
+    restart: on-failure
+    environment:
+      - RABBITMQ_DEFAULT_USER=${REGISTRATION_BROKER_USERNAME}
+      - RABBITMQ_DEFAULT_PASS=${REGISTRATION_BROKER_PASSWORD}
+    ports:
+      - "${REGISTRATION_BROKER_PORT}:${REGISTRATION_BROKER_PORT}"
+      - "${REGISTRATION_BROKER_MANAGEMENT_PORT}:${REGISTRATION_BROKER_MANAGEMENT_PORT}"
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 5s
+      timeout: 10s
+      retries: 10
+
+  tests:
+    build: ../../.
+    working_dir: /app
+    env_file:
+      - .env
+    entrypoint: >
+      sh -c "cd /app/tests/functional/ && 
+             pip install -r requirements.txt && 
+             python3 utils/wait_for_mysql.py && 
+             python3 utils/wait_for_redis.py && 
+             pytest src || exit 1"
+    depends_on:
+      international-delivery-service:
+        condition: service_healthy
+
+volumes:
+  international_delivery_db:
